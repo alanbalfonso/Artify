@@ -1,32 +1,34 @@
 # image_handler.py
 import os, requests, io, json
-from spotify_api import albumsRecienGuardados
 
-#mapeo entre nombre seguro y original
+#mapeo entre nombre seguro y original (creado en guardarMetadata())
 metadata_file = 'image_metadata.json'
 
-def limpiarNombre(nombreArchivo) -> str:
+def limpiarNombre(nombreArchivo: str) -> str:
     """
-    Función para limpiar los nombres de archivo y eliminar caracteres no válidos
+    Función para limpiar los nombres de archivo y eliminar caracteres no válidos.
 
-    params:
-    nombreArchivo (str)
+    Params:
+    nombreArchivo (str): nombre original
 
-    return:
-    nombreArchivo (str)
+    Return:
+    nombreArchivo (str): nombre original modificado
     """
-    # Lista de caracteres no válidos en los nombres de archivo
+    # Lista de caracteres no validos en los nombres de archivo
     invalid_chars = ['/', '\\', ':', '*', '?', '"', '<', '>', '|']
     
     for char in invalid_chars:
-        nombreArchivo = nombreArchivo.replace(char, '-')  # Reemplazamos los caracteres no válidos por '-'
+        nombreArchivo = nombreArchivo.replace(char, '-')  # Reemplazamiento de los caracteres no válidos por '-'
     return nombreArchivo
 
 def cargarMetadata() -> dict:
     """
-    Funcion que carga metadatos desde un JSON si existe, si no enviar un diccionario vacio
+    Funcion que carga metadatos desde un JSON si existe, si no, enviar un diccionario vacio.
 
-    return:
+    Params:
+    None
+
+    Return:
     dict: Un diccionario vacio
     """
     if os.path.exists(metadata_file):
@@ -34,22 +36,32 @@ def cargarMetadata() -> dict:
             return json.load(file)
     return {}
 
-def guardarMetadata(metadata):
+def guardarMetadata(metadata: str) -> None:
     """
-    Funcion que guarda metadata en un archivo JSON
+    Funcion que guarda metadata de las imagenes en un archivo JSON con el nombre metadata_file
+
+    Params:
+    metadata (str): metadata de las 
+
+    Return:
+    None
     """
     with open(metadata_file, 'w') as file:
+        #convertir el texto en JSON
         json.dump(metadata, file, indent=4)
 
-def descargarCover(album_url, album_name, artist_name, carpeta="downloads"):
+def descargarCover(album_url: str, album_name: str, artist_name: str, carpeta: str = "downloads") -> None:
     """
-    Funcion que permite descargar el cover con el nombre del album y el artista
+    Funcion que permite descargar el cover con el nombre del album y el artista.
 
-    params:
-    album_url (str)
-    album_name (str)
-    artist_name (str)
-    carpeta (str)
+    Params:
+    album_url (str): url del album
+    album_name (str): nombre del album
+    artist_name (str): nombre del artista
+    carpeta (str): carpeta creada
+
+    Return:
+    None
     """
     response = requests.get(album_url)
     
@@ -89,43 +101,46 @@ def descargarCover(album_url, album_name, artist_name, carpeta="downloads"):
     else:
         print(f"Error al descargar la imagen: {response.status_code}")
 
-def borrarPortada(album_name, artist_name, carpeta="downloads"):
+def borrarPortada(album_name: str, artist_name: str, carpeta: str = "downloads") -> None:
     """
-    Eliminar la imagen del album si este es eliminado de la biblioteca.
+    Eliminar la imagen del álbum si este es eliminado de la biblioteca.
 
     Params:
-    album_name (str)
-    artist_name (str)
-    carpeta (str)
-    """
+    album_name (str): Nombre del álbum.
+    artist_name (str): Nombre del artista.
+    carpeta (str): Carpeta donde se guardan las imágenes (por defecto "downloads").
 
+    Return:
+    None
+    """
     nombreArchivo = f"{album_name} - {artist_name}.jpg"
     nombreClean = limpiarNombre(nombreArchivo)  # Limpiar el nombre del archivo
     
-    ublicacionArchivo = os.path.join(carpeta, nombreClean)
+    ubicacionArchivo = os.path.join(carpeta, nombreClean)
     
     # Cargar los metadatos
     metadata = cargarMetadata()
 
-    # Si existe la imagen eliminarla del archivo
-    if os.path.exists(ublicacionArchivo):
-        os.remove(ublicacionArchivo)
-        print(f"Imagen eliminada: {ublicacionArchivo}")
+    # Si existe la imagen, eliminarla
+    if os.path.exists(ubicacionArchivo):
+        os.remove(ubicacionArchivo)
+        print(f"Imagen eliminada: {ubicacionArchivo}")
         
         # Eliminar el registro de los metadatos
         if nombreClean in metadata:
             del metadata[nombreClean]
             guardarMetadata(metadata)
     else:
-        print(f"Imagen no encontrada para eliminar: {ublicacionArchivo}")
+        print(f"Imagen no encontrada para eliminar: {ubicacionArchivo}")
 
-def getNombreOriginal(nombreClean) -> str:
+def getNombreOriginal(nombreClean: str) -> str:
     """
     Funcion para obtener el nombre original del album a partir del nombre limpio.
 
-    parametros: nombreClean (str)
+    parametros: nombreClean (str): nombre limpio
 
-    return nombreClean (str)
+    Return:
+    nombreClean (str): nombre limpio si no existe un nombre original
     """
 
     metadata = cargarMetadata()
