@@ -5,7 +5,7 @@ from spotify_api import albumsRecienGuardados
 #mapeo entre nombre seguro y original
 metadata_file = 'image_metadata.json'
 
-def limpiarNombre(nombreArchivo):
+def limpiarNombre(nombreArchivo) -> str:
     """
     Función para limpiar los nombres de archivo y eliminar caracteres no válidos
 
@@ -22,7 +22,7 @@ def limpiarNombre(nombreArchivo):
         nombreArchivo = nombreArchivo.replace(char, '-')  # Reemplazamos los caracteres no válidos por '-'
     return nombreArchivo
 
-def cargarMetadata():
+def cargarMetadata() -> dict:
     """
     Funcion que carga metadatos desde un JSON si existe, si no enviar un diccionario vacio
 
@@ -119,11 +119,13 @@ def borrarPortada(album_name, artist_name, carpeta="downloads"):
     else:
         print(f"Imagen no encontrada para eliminar: {ublicacionArchivo}")
 
-def getNombreOriginal(nombreClean):
+def getNombreOriginal(nombreClean) -> str:
     """
     Funcion para obtener el nombre original del album a partir del nombre limpio.
 
     parametros: nombreClean (str)
+
+    return nombreClean (str)
     """
 
     metadata = cargarMetadata()
