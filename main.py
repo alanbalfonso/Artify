@@ -4,7 +4,7 @@ from image_handler import descargarCover, borrarPortada
 
 RUN_DURATION = 60 * 60  # 1 hora
 
-def main():
+def main() -> None:
     print("ARTIFY - Made by: Alan Bauza")
     print("Iniciando monitoreo de la biblioteca de Spotify...")
 
