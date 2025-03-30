@@ -24,7 +24,10 @@ def limpiarNombre(nombreArchivo):
 
 def cargarMetadata():
     """
-    Funcion que carga metadatos desde un JSON si existe
+    Funcion que carga metadatos desde un JSON si existe, si no enviar un diccionario vacio
+
+    return:
+    dict: Un diccionario vacio
     """
     if os.path.exists(metadata_file):
         with open(metadata_file, 'r') as file:
