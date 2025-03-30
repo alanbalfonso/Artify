@@ -1,62 +1,84 @@
 # image_handler.py
-import os
-import requests
-import io
-import json
+import os, requests, io, json
+from spotify_api import albumsRecienGuardados
 
-# Diccionario para almacenar el mapeo entre el nombre seguro y el original
+#mapeo entre nombre seguro y original
 metadata_file = 'image_metadata.json'
 
-# Función para limpiar los nombres de archivo y eliminar caracteres no válidos
-def limpiarNombre(filename):
+def limpiarNombre(nombreArchivo):
+    """
+    Función para limpiar los nombres de archivo y eliminar caracteres no válidos
+
+    params:
+    nombreArchivo (str)
+
+    return:
+    nombreArchivo (str)
+    """
     # Lista de caracteres no válidos en los nombres de archivo
     invalid_chars = ['/', '\\', ':', '*', '?', '"', '<', '>', '|']
     
     for char in invalid_chars:
-        filename = filename.replace(char, '-')  # Reemplazamos los caracteres no válidos por '-'
-    
-    return filename
+        nombreArchivo = nombreArchivo.replace(char, '-')  # Reemplazamos los caracteres no válidos por '-'
+    return nombreArchivo
 
-# Función para cargar el archivo de metadatos (si existe)
-def load_metadata():
+def cargarMetadata():
+    """
+    Funcion que carga metadatos desde un JSON si existe
+    """
     if os.path.exists(metadata_file):
         with open(metadata_file, 'r') as file:
             return json.load(file)
     return {}
 
-# Función para guardar los metadatos
 def guardarMetadata(metadata):
+    """
+    Funcion que guarda metadata en un archivo JSON
+    """
     with open(metadata_file, 'w') as file:
         json.dump(metadata, file, indent=4)
 
-# Función para descargar la imagen del álbum y guardarla con el nombre "nombre del álbum - artista"
-def descargarCover(album_url, album_name, artist_name, save_dir="downloads"):
+def descargarCover(album_url, album_name, artist_name, carpeta="downloads"):
+    """
+    Funcion que permite descargar el cover con el nombre del album y el artista
+
+    params:
+    album_url (str)
+    album_name (str)
+    artist_name (str)
+    carpeta (str)
+    """
     response = requests.get(album_url)
     
     if response.status_code == 200:
         # Crear la carpeta de destino si no existe
-        if not os.path.exists(save_dir):
-            os.makedirs(save_dir)
+        if not os.path.exists(carpeta):
+            os.makedirs(carpeta)
         
         # Crear el nombre del archivo con el formato "album_name - artist_name"
-        filename = f"{album_name} - {artist_name}.jpg"
-        safe_filename = limpiarNombre(filename)  # Limpiar el nombre del archivo
+        nombreArchivo = f"{album_name} - {artist_name}.jpg"
+        nombreClean = limpiarNombre(nombreArchivo)  # Limpiar el nombre del archivo
         
-        file_path = os.path.join(save_dir, safe_filename)
+        direccion = os.path.join(carpeta, nombreClean)
+        
+        # Verificar si el archivo ya existe
+        if os.path.exists(direccion):
+            print(f"La imagen ya existe: {direccion}, omitiendo descarga.")
+            return
         
         # Guardar la imagen con el nombre limpio
         image_data = io.BytesIO(response.content)
         
-        with open(file_path, 'wb') as f:
+        with open(direccion, 'wb') as f:
             f.write(image_data.read())
         
-        print(f"Imagen guardada: {file_path}")
+        print(f"Imagen guardada: {direccion}")
         
-        # Cargar los metadatos existentes
-        metadata = load_metadata()
+        # Usar cargarMetadata()
+        metadata = cargarMetadata()
         
         # Registrar el nombre original y el nombre limpio
-        metadata[safe_filename] = {'original_name': filename}
+        metadata[nombreClean] = {'original_name': nombreArchivo}
         
         # Guardar los metadatos
         guardarMetadata(metadata)
@@ -64,33 +86,72 @@ def descargarCover(album_url, album_name, artist_name, save_dir="downloads"):
     else:
         print(f"Error al descargar la imagen: {response.status_code}")
 
-# Función para eliminar una imagen de la carpeta si el álbum es eliminado
-def borrarPortada(album_name, artist_name, save_dir="downloads"):
-    filename = f"{album_name} - {artist_name}.jpg"
-    safe_filename = limpiarNombre(filename)  # Limpiar el nombre del archivo
+def borrarPortada(album_name, artist_name, carpeta="downloads"):
+    """
+    Eliminar la imagen del album si este es eliminado de la biblioteca.
+
+    Params:
+    album_name (str)
+    artist_name (str)
+    carpeta (str)
+    """
+
+    nombreArchivo = f"{album_name} - {artist_name}.jpg"
+    nombreClean = limpiarNombre(nombreArchivo)  # Limpiar el nombre del archivo
     
-    ublicacionArchivo = os.path.join(save_dir, safe_filename)
+    ublicacionArchivo = os.path.join(carpeta, nombreClean)
     
     # Cargar los metadatos
-    metadata = load_metadata()
+    metadata = cargarMetadata()
 
-    # Verificar si existe el archivo
+    # Si existe la imagen eliminarla del archivo
     if os.path.exists(ublicacionArchivo):
         os.remove(ublicacionArchivo)
         print(f"Imagen eliminada: {ublicacionArchivo}")
         
         # Eliminar el registro de los metadatos
-        if safe_filename in metadata:
-            del metadata[safe_filename]
+        if nombreClean in metadata:
+            del metadata[nombreClean]
             guardarMetadata(metadata)
     else:
         print(f"Imagen no encontrada para eliminar: {ublicacionArchivo}")
 
-# Función para obtener el nombre original a partir del nombre seguro
-def getNombreOriginal(safe_filename):
-    # Cargar los metadatos
-    metadata = load_metadata()
+def getNombreOriginal(nombreClean):
+    """
+    Funcion para obtener el nombre original del album a partir del nombre limpio.
+
+    parametros: nombreClean (str)
+    """
+
+    metadata = cargarMetadata()
     
-    if safe_filename in metadata:
-        return metadata[safe_filename]['original_name']
-    return safe_filename  # Si no existe, devolver el nombre seguro por defecto
+    if nombreClean in metadata:
+        return metadata[nombreClean]['original_name']
+    return nombreClean  # Si no existe, devolver el nombre seguro por defecto
+
+#def collage(valor, album_url, numAlbums, carpeta="collages"):
+#    """
+#    Funcion que genera collages de albumes
+
+#    params:
+#    valor (char)
+#    album_url (str)
+#    numAlbums (int)
+#    carpeta (str)
+#    """
+#    input("Quieres crear un collage con tus albumes? (S/N)")
+#    match valor:
+#        case 'S' | 's':
+#            response = requests.get(album_url)
+#            if response.status_code == 200:
+#            # Crear la carpeta de destino si no existe
+#                if not os.path.exists(carpeta):
+#                    os.makedirs(carpeta)
+#            print("El orden de estos albums es aleatorio")
+
+#            return
+#        case 'N' | 'n':
+#            return
+#        case _:
+#            print("Opcion no valida")
+#            return
