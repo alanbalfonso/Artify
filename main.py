@@ -1,4 +1,4 @@
-import time
+import time, random
 from spotify_api import albumsRecienGuardados
 from image_handler import descargarCover, borrarPortada
 
@@ -25,7 +25,7 @@ def main():
                 album_name, artist_name = downloaded_albums.pop(album_id)
                 borrarPortada(album_name, artist_name)
 
-        time.sleep(60)  # Revisar cambios cada minuto
+        time.sleep(5)  # Revisar cambios cada 5 segundos
 
 if __name__ == "__main__":
     main()
