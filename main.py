@@ -1,4 +1,4 @@
-import time, random
+import time
 from spotify_api import albumsRecienGuardados
 from image_handler import descargarCover, borrarPortada
 
@@ -8,22 +8,22 @@ def main() -> None:
     print("ARTIFY - Made by: Alan Bauza")
     print("Iniciando monitoreo de la biblioteca de Spotify...")
 
-    downloaded_albums = {}
+    albumsDescargados = {}
 
     while True:
         albums = albumsRecienGuardados()
 
         # Descargar imágenes de álbumes agregados recientemente
-        for album_id, album_name, artist_name, album_url in albums:
-            if album_id not in downloaded_albums:
-                descargarCover(album_url, album_name, artist_name)
-                downloaded_albums[album_id] = (album_name, artist_name)
+        for idAlbum, nombreAlbum, nombreArtista, urlAlbums in albums:
+            if idAlbum not in albumsDescargados:
+                descargarCover(urlAlbums, nombreAlbum, nombreArtista)
+                albumsDescargados[idAlbum] = (nombreAlbum, nombreArtista)
 
         # Eliminar imágenes de álbumes eliminados de la biblioteca
-        for album_id in list(downloaded_albums.keys()):
-            if album_id not in [a[0] for a in albums]:
-                album_name, artist_name = downloaded_albums.pop(album_id)
-                borrarPortada(album_name, artist_name)
+        for idAlbum in list(albumsDescargados.keys()):
+            if idAlbum not in [a[0] for a in albums]:
+                nombreAlbum, nombreArtista = albumsDescargados.pop(idAlbum)
+                borrarPortada(nombreAlbum, nombreArtista)
 
         time.sleep(5)  # Revisar cambios cada 5 segundos
 
