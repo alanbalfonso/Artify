@@ -1,4 +1,7 @@
-# image_handler.py
+# MIT License
+# Copyright (c) 2025 Alan
+# See LICENSE file for details.
+
 import os, requests, io, json
 from spotify_api import albumsRecienGuardados
 

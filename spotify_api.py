@@ -1,3 +1,7 @@
+# MIT License
+# Copyright (c) 2025 Alan
+# See LICENSE file for details.
+
 import spotipy
 import os
 from spotipy.oauth2 import SpotifyOAuth
@@ -21,7 +25,7 @@ def albumsRecienGuardados() -> list:
     list: albums guardados en la bilioteca del usuario
     """
     # Limite de albumes a tomar en cuenta
-    results = sp.current_user_saved_albums(limit=50)
+    results = sp.current_user_saved_albums(limit=25)
     albums = []
 
     for item in results["items"]:

@@ -1,3 +1,7 @@
+# MIT License
+# Copyright (c) 2025 Alan
+# See LICENSE file for details.
+
 import time
 from spotify_api import albumsRecienGuardados
 from image_handler import descargarCover, borrarPortada
