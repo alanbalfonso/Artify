@@ -1,5 +1,5 @@
 # MIT License
-# Copyright (c) 2025 Alan
+# Copyright (c) 2025 alanbalfonso
 # See LICENSE file for details.
 
 import time

@@ -1,6 +1,6 @@
 MIT License
 
-Copyright (c) 2025 Alan Bauza Alfonso
+Copyright (c) 2025 alanbalfonso
 
 El software "Artify" se concede, de manera gratuita, a cualquier persona que obtenga una copia
 de este software y los archivos de documentación asociados (el "Software"),
