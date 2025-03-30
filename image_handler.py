@@ -152,33 +152,3 @@ def getNombreOriginal(nombreClean: str) -> str:
     if nombreClean in metadata:
         return metadata[nombreClean]['original_name']
     return nombreClean  # Si no existe, devolver el nombre seguro por defecto
-
-#def collage(valor: str, urlAlbum: str, numAlbums: int, carpeta: str = "collages") -> None:
-#    """
-#    Funcion que genera collages de albumes
-
-#    Params:
-#    valor (str): valor de la eleccion escogida por el usuario
-#    urlAlbum (str): url del album
-#    numAlbums (int): limite de albums definido desde spotify_apy.py
-#    carpeta (str): carpeta creada
-
-#    Return:
-#    None
-#    """
-#    input("Quieres crear un collage con tus albumes? (S/N)")
-#    match valor:
-#        case 'S' | 's':
-#            response = requests.get(urlAlbum)
-#            if response.status_code == 200:
-#            # Crear la carpeta de destino si no existe
-#                if not os.path.exists(carpeta):
-#                    os.makedirs(carpeta)
-#            print("El orden de estos albums es aleatorio")
-
-#            return
-#        case 'N' | 'n':
-#            return
-#        case _:
-#            print("Opcion no valida")
-#            return

@@ -17,3 +17,6 @@ __pycache__/
 
 #token de acceso creado por cada interaccion
 .cache
+
+#en desarrollo ;)
+collages.py
