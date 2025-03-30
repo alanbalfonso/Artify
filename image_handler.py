@@ -1,5 +1,6 @@
 # image_handler.py
 import os, requests, io, json
+from spotify_api import albumsRecienGuardados
 
 #mapeo entre nombre seguro y original (creado en guardarMetadata())
 metadata_file = 'image_metadata.json'
@@ -50,20 +51,20 @@ def guardarMetadata(metadata: str) -> None:
         #convertir el texto en JSON
         json.dump(metadata, file, indent=4)
 
-def descargarCover(album_url: str, album_name: str, artist_name: str, carpeta: str = "downloads") -> None:
+def descargarCover(urlAlbum: str, nombreAlbum: str, nombreArtista: str, carpeta: str = "downloads") -> None:
     """
     Funcion que permite descargar el cover con el nombre del album y el artista.
 
     Params:
-    album_url (str): url del album
-    album_name (str): nombre del album
-    artist_name (str): nombre del artista
+    urlAlbum (str): url del album
+    nombreAlbum (str): nombre del album
+    nombreArtista (str): nombre del artista
     carpeta (str): carpeta creada
 
     Return:
     None
     """
-    response = requests.get(album_url)
+    response = requests.get(urlAlbum)
     
     if response.status_code == 200:
         # Crear la carpeta de destino si no existe
@@ -71,7 +72,7 @@ def descargarCover(album_url: str, album_name: str, artist_name: str, carpeta: s
             os.makedirs(carpeta)
         
         # Crear el nombre del archivo con el formato "album_name - artist_name"
-        nombreArchivo = f"{album_name} - {artist_name}.jpg"
+        nombreArchivo = f"{nombreAlbum} - {nombreArtista}.jpg"
         nombreClean = limpiarNombre(nombreArchivo)  # Limpiar el nombre del archivo
         
         direccion = os.path.join(carpeta, nombreClean)
@@ -101,19 +102,19 @@ def descargarCover(album_url: str, album_name: str, artist_name: str, carpeta: s
     else:
         print(f"Error al descargar la imagen: {response.status_code}")
 
-def borrarPortada(album_name: str, artist_name: str, carpeta: str = "downloads") -> None:
+def borrarPortada(nombreAlbum: str, nombreArtista: str, carpeta: str = "downloads") -> None:
     """
     Eliminar la imagen del álbum si este es eliminado de la biblioteca.
 
     Params:
-    album_name (str): Nombre del álbum.
-    artist_name (str): Nombre del artista.
+    nombreAlbum (str): Nombre del álbum.
+    nombreArtista (str): Nombre del artista.
     carpeta (str): Carpeta donde se guardan las imágenes (por defecto "downloads").
 
     Return:
     None
     """
-    nombreArchivo = f"{album_name} - {artist_name}.jpg"
+    nombreArchivo = f"{nombreAlbum} - {nombreArtista}.jpg"
     nombreClean = limpiarNombre(nombreArchivo)  # Limpiar el nombre del archivo
     
     ubicacionArchivo = os.path.join(carpeta, nombreClean)
@@ -149,20 +150,23 @@ def getNombreOriginal(nombreClean: str) -> str:
         return metadata[nombreClean]['original_name']
     return nombreClean  # Si no existe, devolver el nombre seguro por defecto
 
-#def collage(valor, album_url, numAlbums, carpeta="collages"):
+#def collage(valor: str, urlAlbum: str, numAlbums: int, carpeta: str = "collages") -> None:
 #    """
 #    Funcion que genera collages de albumes
 
-#    params:
-#    valor (char)
-#    album_url (str)
-#    numAlbums (int)
-#    carpeta (str)
+#    Params:
+#    valor (str): valor de la eleccion escogida por el usuario
+#    urlAlbum (str): url del album
+#    numAlbums (int): limite de albums definido desde spotify_apy.py
+#    carpeta (str): carpeta creada
+
+#    Return:
+#    None
 #    """
 #    input("Quieres crear un collage con tus albumes? (S/N)")
 #    match valor:
 #        case 'S' | 's':
-#            response = requests.get(album_url)
+#            response = requests.get(urlAlbum)
 #            if response.status_code == 200:
 #            # Crear la carpeta de destino si no existe
 #                if not os.path.exists(carpeta):
