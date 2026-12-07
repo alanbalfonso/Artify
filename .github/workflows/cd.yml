@@ -1,0 +1,71 @@
+name: CD
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Tag de versión opcional para empaquetado manual (ej. v2.0.0)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  verify-and-package:
+    name: Verify, Package & Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies & run tests
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+          pytest backend/tests -v
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies & build
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Package frontend dist archive
+        run: tar -czf artify-frontend-dist.tar.gz -C frontend dist
+
+      - name: Publish GitHub Release (on version tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: artify-frontend-dist.tar.gz
+
+      - name: Trigger Deploy Hook (optional)
+        env:
+          DEPLOY_HOOK_URL: ${{ secrets.DEPLOY_HOOK_URL }}
+        run: |
+          if [ -n "$DEPLOY_HOOK_URL" ]; then
+            curl -fsSL -X POST "$DEPLOY_HOOK_URL"
+            echo "Deploy hook triggered successfully."
+          else
+            echo "DEPLOY_HOOK_URL secret is not configured; skipping external deploy hook."
+          fi
