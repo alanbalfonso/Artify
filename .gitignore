@@ -2,21 +2,29 @@
 # Copyright (c) 2025 alanbalfonso
 # See LICENSE file for details.
 
-#Archivos y carpeta del entorno virtual
+# Entorno virtual Python
 venv/
+.venv/
 
-#Carpeta creada con las portadas a descargar
+# Portadas descargadas y metadatos locales
 downloads/
-
-#Informacion sensible de Spotify
-.env
 image_metadata.json
 
-#cache de python, se genera despues de ejecutar por primera vez
-__pycache__/
-
-#token de acceso creado por cada interaccion
+# Credenciales y caché de Spotify
+.env
 .cache
 
-#en desarrollo ;)
-collages.py
+# Datos de sesión y caché generados por el backend
+backend/data/
+
+# Caché y artefactos de Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Dependencias y build del frontend
+frontend/node_modules/
+frontend/dist/
+
+# Configuración local del editor
+.vscode/
