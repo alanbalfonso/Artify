@@ -7,9 +7,9 @@ from urllib.parse import quote
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from app.context import AppContext, SESSION_COOKIE_NAME, get_context
-from app.models import AuthStatus
-from app.services.library_service import scan_local_albums
+from app.context import SESSION_COOKIE_NAME, AppContext, get_context
+from app.schemas import AuthStatus
+from app.services.library_service import count_local_albums
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -21,13 +21,12 @@ def auth_status(
 ) -> AuthStatus:
     """Return Spotify connection status, configured redirect URI, and local album count."""
     session = ctx.spotify_store.get_session(artify_session)
-    local_count = len(scan_local_albums(ctx.settings, ctx.color_cache))
     return AuthStatus(
         authenticated=session is not None,
         spotify_configured=ctx.settings.spotify_configured,
         redirect_uri=ctx.settings.redirect_uri,
         user=session.user if session else None,
-        local_album_count=local_count,
+        local_album_count=count_local_albums(ctx.settings),
     )
 
 
@@ -57,16 +56,17 @@ def callback(
 
     try:
         session = ctx.spotify_store.complete_login(code=code, state=state)
-    except Exception as exc:
-        return RedirectResponse(url=f"{frontend}/?auth_error={quote(str(exc))}", status_code=302)
+    except Exception:
+        return RedirectResponse(url=f"{frontend}/?auth_error=oauth_exchange_failed", status_code=302)
 
     response = RedirectResponse(url=f"{frontend}/?connected=1", status_code=302)
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=session.session_id,
         httponly=True,
+        secure=ctx.settings.effective_cookie_secure,
         samesite="lax",
-        max_age=60 * 60 * 24 * 14,
+        max_age=ctx.settings.session_ttl_seconds,
         path="/",
     )
     return response
@@ -80,5 +80,11 @@ def logout(
     """Clear current Spotify session and remove cookie."""
     ctx.spotify_store.logout(artify_session)
     response = JSONResponse({"ok": True})
-    response.delete_cookie(SESSION_COOKIE_NAME, path="/")
+    response.delete_cookie(
+        SESSION_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        secure=ctx.settings.effective_cookie_secure,
+        samesite="lax",
+    )
     return response
