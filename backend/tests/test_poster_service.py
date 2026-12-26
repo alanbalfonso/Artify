@@ -5,10 +5,9 @@ from __future__ import annotations
 import io
 
 import pytest
-from PIL import Image
-
 from app.models import AlbumItem, ColorInfo, TrackItem
 from app.services.poster_service import POSTER_HEIGHT, POSTER_WIDTH, generate_poster_png
+from PIL import Image
 
 
 def _cover_bytes() -> bytes:

@@ -1,4 +1,4 @@
-"""Pytest configuration adding backend/ to sys.path."""
+"""Pytest configuration ensuring backend/ is on sys.path even when invoked from repo root."""
 
 from __future__ import annotations
 

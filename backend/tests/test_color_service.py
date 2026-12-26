@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import io
 
-from PIL import Image, ImageDraw
-
 from app.models import ColorInfo
 from app.services.color_service import extract_colors_from_bytes, rainbow_sort_key
+from PIL import Image, ImageDraw
 
 
 def _solid_png(rgb: tuple[int, int, int]) -> bytes:

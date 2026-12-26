@@ -1,24 +1,22 @@
-"""Unit tests for library_service (sanitization, UTF-8 metadata, pagination-safe sync)."""
+"""Unit tests for library_service (sanitization, UTF-8 metadata, local scan, ZIP packaging)."""
 
 from __future__ import annotations
 
 import io
+import zipfile
 from pathlib import Path
-from unittest.mock import patch
-
-from PIL import Image
 
 from app.config import Settings
 from app.models import AlbumItem
 from app.services.library_service import (
-    download_cover,
+    build_covers_zip,
     load_metadata,
     parse_album_and_artist,
     sanitize_filename,
     save_metadata,
     scan_local_albums,
-    sync_albums_to_disk,
 )
+from PIL import Image
 
 
 def _make_settings(tmp_path: Path) -> Settings:
@@ -42,7 +40,7 @@ def _sample_jpg_bytes(color: tuple[int, int, int] = (200, 40, 80)) -> bytes:
 
 
 def test_sanitize_filename_handles_invalid_chars_and_reserved_names():
-    assert sanitize_filename('FERXXO (VOL 1: M.O.R) - Feid.jpg') == "FERXXO (VOL 1- M.O.R) - Feid.jpg"
+    assert sanitize_filename("FERXXO (VOL 1: M.O.R) - Feid.jpg") == "FERXXO (VOL 1- M.O.R) - Feid.jpg"
     assert sanitize_filename("CON.jpg") == "_CON.jpg"
     assert sanitize_filename("Album?*.jpg ") == "Album--.jpg"
 
@@ -74,41 +72,43 @@ def test_utf8_metadata_roundtrip_and_local_scan(tmp_path: Path):
     assert 1 <= len(albums[0].colors.palette) <= 5
 
 
-def test_sync_preserves_more_than_25_albums_and_updates_changed_cover(tmp_path: Path):
+def test_build_covers_zip_packages_covers_and_deduplicates_names(tmp_path: Path):
     settings = _make_settings(tmp_path)
     albums = [
         AlbumItem(
-            id=f"alb_{i}",
-            name=f"Album {i}",
+            id="alb_1",
+            name="Same Album",
             artist="Artist",
-            cover_url=f"/api/albums/alb_{i}/cover",
-            remote_cover_url=f"https://example.com/cover_{i}_v1.jpg",
+            cover_url="/api/albums/alb_1/cover",
             source="spotify",
-        )
-        for i in range(60)
+        ),
+        AlbumItem(
+            id="alb_2",
+            name="Same Album",
+            artist="Artist",
+            cover_url="/api/albums/alb_2/cover",
+            source="spotify",
+        ),
+        AlbumItem(
+            id="alb_3",
+            name="Special: Title?",
+            artist="Someone",
+            cover_url="/api/albums/alb_3/cover",
+            source="spotify",
+        ),
     ]
+    img_bytes = _sample_jpg_bytes((10, 180, 90))
+    zip_bytes = build_covers_zip(albums, lambda _: img_bytes)
 
-    with patch("app.services.library_service.requests.get") as mock_get:
-        mock_get.return_value.status_code = 200
-        mock_get.return_value.content = _sample_jpg_bytes((10, 180, 90))
-        mock_get.return_value.raise_for_status = lambda: None
+    # Does not write anything into downloads/
+    assert not settings.downloads_dir.exists()
 
-        res = sync_albums_to_disk(settings, albums, prune_removed=True)
-        assert res.downloaded == 60
-        assert res.removed == 0
-        assert len(list(settings.downloads_dir.glob("*.jpg"))) == 60
-
-        # Re-syncing identical URLs skips all
-        res2 = sync_albums_to_disk(settings, albums, prune_removed=True)
-        assert res2.skipped == 60
-        assert res2.downloaded == 0
-
-        # Changing cover URL for one album triggers update
-        outcome = download_cover(
-            settings=settings,
-            album_id="alb_0",
-            cover_url="https://example.com/cover_0_v2.jpg",
-            album_name="Album 0",
-            artist_name="Artist",
-        )
-        assert outcome == "updated"
+    with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+        names = zf.namelist()
+        assert names == [
+            "Same Album - Artist.jpg",
+            "Same Album - Artist (2).jpg",
+            "Special- Title- - Someone.jpg",
+        ]
+        for name in names:
+            assert zf.read(name) == img_bytes
