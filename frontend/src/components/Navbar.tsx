@@ -1,4 +1,4 @@
-import { Disc3, FolderOpen, Grid, HelpCircle, LogOut, RefreshCw, Sparkles, X } from 'lucide-react'
+import { Disc3, FolderOpen, HelpCircle, LogOut, Music2, Sparkles, X } from 'lucide-react'
 import { useState } from 'react'
 import type { ActiveTab, AuthStatus, LibrarySource } from '../types'
 
@@ -9,8 +9,6 @@ interface NavbarProps {
   source: LibrarySource
   onSourceChange: (src: LibrarySource) => void
   resolvedSource: 'local' | 'spotify'
-  syncing: boolean
-  onSync: () => void
   onLogout: () => void
 }
 
@@ -21,15 +19,13 @@ export function Navbar({
   source,
   onSourceChange,
   resolvedSource,
-  syncing,
-  onSync,
   onLogout,
 }: NavbarProps) {
   const [showSetupHelp, setShowSetupHelp] = useState(false)
 
   const tabs: { id: ActiveTab; label: string; icon: typeof Disc3 }[] = [
     { id: 'gallery', label: 'Galería', icon: Disc3 },
-    { id: 'collage', label: 'Collages & Wallpapers', icon: Grid },
+    { id: 'track-card', label: 'Track & Lyric Card', icon: Music2 },
     { id: 'poster', label: 'Póster Vinilo', icon: Sparkles },
   ]
 
@@ -121,16 +117,6 @@ export function Navbar({
 
             {isSpotifyConnected ? (
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={onSync}
-                  disabled={syncing}
-                  title="Sincronizar todas las portadas de Spotify a downloads/"
-                  className="flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-50"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                  <span className="hidden sm:inline">{syncing ? 'Sincronizando…' : 'Sincronizar'}</span>
-                </button>
                 <div className="hidden items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900/70 px-2.5 py-1.5 sm:flex">
                   {authStatus?.user?.avatar_url ? (
                     <img
@@ -212,7 +198,7 @@ export function Navbar({
                 {authStatus?.redirect_uri ?? 'http://127.0.0.1:8000/api/auth/callback'}
               </div>
               <p className="text-xs text-zinc-400">
-                Mientras tanto, puedes explorar, filtrar por color, crear collages y diseñar pósters
+                Mientras tanto, puedes explorar, filtrar por color, crear tarjetas de canciones y diseñar pósters
                 con tu <strong>Biblioteca Local</strong> ({authStatus?.local_album_count ?? 0}{' '}
                 portadas detectadas en <code>downloads/</code>).
               </p>
