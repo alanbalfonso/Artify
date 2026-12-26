@@ -1,14 +1,15 @@
-# Artify Studio — Galería, Collages y Pósters Musicales
+# Artify Studio — Galería, Track Cards y Pósters Musicales
 
-**Artify** evolucionó de un script de consola a una **Web App full-stack** (FastAPI + React + Tailwind CSS) pensada para explorar, preservar y transformar las portadas de tu biblioteca musical.
+**Artify** es una **Web App full-stack** (FastAPI + SQLite + React 19 + Tailwind CSS) pensada para explorar, preservar y transformar las portadas de tu biblioteca musical.
 
 ## Características principales
 
-- **Galería interactiva sin límites:** Paginación completa de tu biblioteca de Spotify (`limit=50` sin límite fijo de 25 álbumes), búsqueda instantánea, filtro por artista, ordenamiento y modo **Biblioteca Local** (`downloads/`).
-- **Extracción de paletas de color:** Cada portada analiza automáticamente su color dominante y una paleta de 5 colores (copiables con un clic), permitiendo filtrar por familia cromática y ordenar tu biblioteca en **degradado arcoíris**.
-- **Estudio de Collages y Wallpapers:** Genera mosaicos `3×3`, `4×4`, `5×5`, fondos para PC (`1920×1080`) y móvil (`1080×1920`) ordenados por color, luminosidad o selección personalizada, exportables en PNG HD.
-- **Generador de Pósters estilo vinilo (`1200×1800` PNG):** Diseña pósters minimalistas con la portada, paleta de colores, año y tracklist en tres estilos (*Papel Galería*, *Vinilo Oscuro* y *Tinte del Álbum*).
-- **Sincronización segura a disco:** Descarga y actualiza portadas cambiadas sin borrar álbumes por paginación incompleta, con soporte UTF-8 completo para nombres internacionales y limpieza segura de archivos en Windows.
+- **Galería interactiva y sincronización completa:** Al iniciar sesión con Spotify la biblioteca se carga con paginación completa (`limit=50`), búsqueda instantánea, filtro por artista y modo **Biblioteca Local** (`downloads/`).
+- **Selección y descarga en `.zip`:** Elige exactamente qué portadas quieres conservar (individuales o visibles filtradas) y descárgalas empaquetadas en `artify-portadas.zip` (con límite configurable `MAX_ZIP_ALBUMS`).
+- **Extracción de paletas de color:** Cada portada analiza automáticamente su color dominante y paleta de 5 colores, permitiendo filtrar por familia cromática y ordenar en **degradado arcoíris**.
+- **Estudio de Track & Lyric Cards (`1080×1080` y `1080×1920` PNG):** Estilos *Glass*, *Degradado* y *Minimal*, búsqueda automática de letras sincronizadas en **LRCLIB**, onda de audio determinista derivada de la paleta y modo *Now Playing*.
+- **Generador de Pósters estilo vinilo (`1200×1800` PNG):** Tres estilos (*Papel Galería*, *Vinilo Oscuro* y *Tinte del Álbum*) con tracklist editable y códigos HEX.
+- **Persistencia SQLite (WAL) y listo para dominio propio:** Sesiones, estados OAuth y cachés de colores/letras persistidos en SQLite thread-safe con migración automática desde los archivos JSON heredados, cifrado opcional de tokens OAuth (`SESSION_SECRET`) y soporte integrado para servir el SPA desde FastAPI.
 
 ---
 
@@ -18,17 +19,26 @@
 Artify/
 ├── backend/
 │   ├── app/
-│   │   ├── main.py              # Entrada FastAPI + CORS
-│   │   ├── config.py            # Configuración desde .env
-│   │   ├── models.py            # Esquemas Pydantic
-│   │   ├── routers/             # Endpoints /api/auth, /api/albums, /api/studio
-│   │   └── services/            # Spotify OAuth, librería local, colores, collages y pósters
-│   ├── tests/                   # Pruebas unitarias y de integración (pytest)
-│   └── requirements.txt
-├── frontend/                    # React + Vite + TypeScript + Tailwind CSS
-├── downloads/                   # Portadas locales sincronizadas
-├── .env.example
-└── requirements.txt
+│   │   ├── main.py              # Entrada FastAPI, lifespan, seguridad y SPA fallback
+│   │   ├── config.py            # Configuración desde variables de entorno / .env
+│   │   ├── context.py           # Inyección de dependencias compartidas
+│   │   ├── core/                # SQLite WAL, cifrado opcional, HttpClient, excepciones
+│   │   ├── schemas/             # Modelos Pydantic por dominio (auth, albums, studio)
+│   │   ├── routers/             # Endpoints delgados /api/auth, /api/albums, /api/studio
+│   │   └── services/            # CatalogService, Spotify, LRCLIB, colores y rendering/
+│   ├── tests/                   # Suite pytest
+│   ├── pyproject.toml           # Configuración de pytest y ruff
+│   ├── requirements.txt         # Dependencias de producción
+│   └── requirements-dev.txt     # Dependencias de desarrollo y pruebas
+├── frontend/
+│   └── src/
+│       ├── api/                 # Cliente HTTP tipado con AbortSignal
+│       ├── hooks/               # useAuth, useLibrary, useBlobPreview, useAlbumTracks, useTrackLyrics
+│       ├── features/            # gallery, poster, track-card (modularizados)
+│       ├── components/          # Navbar, ErrorBoundary, StudioPreviewPane
+│       └── utils/               # Utilidades de formato y nombres de archivo
+├── Dockerfile                   # Build multi-stage (Node 22 + Python 3.12 + DejaVu)
+└── .env.example
 ```
 
 ---
@@ -37,25 +47,17 @@ Artify/
 
 1. Crea o abre tu aplicación en el [Spotify Developer Dashboard](https://developer.spotify.com/dashboard/applications).
 2. En **Redirect URIs**, registra exactamente:
-   ```text
-   http://127.0.0.1:8000/api/auth/callback
-   ```
-3. Copia `.env.example` a `.env` (o actualiza tu `.env` existente) con tus credenciales:
-   ```env
-   CLIENT_ID="tu_client_id_aqui"
-   CLIENT_SECRET="tu_client_secret_aqui"
-   SPOTIFY_WEB_REDIRECT_URI="http://127.0.0.1:8000/api/auth/callback"
-   FRONTEND_URL="http://127.0.0.1:5173"
-   SCOPE="user-library-read"
-   ```
+   - Local: `http://127.0.0.1:8000/api/auth/callback`
+   - Dominio propio: `https://artify.tudominio.com/api/auth/callback`
+3. Copia `.env.example` a `.env` y completa tus credenciales (`CLIENT_ID`, `CLIENT_SECRET`, etc.).
 
-> **Nota:** Aunque no conectes Spotify de inmediato, Artify funciona al instante en modo **Biblioteca Local** leyendo las portadas que ya tengas en `downloads/`.
+> **Nota:** Artify funciona al instante en modo **Biblioteca Local** leyendo las portadas que tengas en `downloads/`.
 
 ---
 
-## Instalación y ejecución en local
+## Ejecución en local
 
-### 1. Backend (Python + FastAPI)
+### Backend (FastAPI + SQLite)
 
 ```sh
 python -m venv venv
@@ -64,12 +66,12 @@ venv\Scripts\activate
 # macOS/Linux:
 # source venv/bin/activate
 
-pip install -r backend/requirements.txt
+pip install -r backend/requirements-dev.txt
 cd backend
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-### 2. Frontend (React + Vite)
+### Frontend (React + Vite)
 
 En otra terminal:
 
@@ -83,21 +85,43 @@ Abre en tu navegador: [http://127.0.0.1:5173](http://127.0.0.1:5173)
 
 ---
 
-## Pruebas
+## Despliegue en dominio propio (Docker)
+
+El `Dockerfile` multi-stage compila `frontend/dist` y lo sirve directamente desde FastAPI junto con `/api/*` y las fuentes `DejaVu` necesarias para renderizar pósters y tarjetas en Linux:
 
 ```sh
+docker build -t artify-studio .
+docker run -d --name artify-studio \
+  -p 8000:8000 \
+  --env-file .env \
+  -e FRONTEND_URL="https://artify.tudominio.com" \
+  -e SPOTIFY_WEB_REDIRECT_URI="https://artify.tudominio.com/api/auth/callback" \
+  -e COOKIE_SECURE=true \
+  -v artify-data:/app/backend/data \
+  -v artify-downloads:/app/downloads \
+  artify-studio
+```
+
+---
+
+## Pruebas y calidad
+
+```sh
+ruff check backend/app backend/tests
 pytest backend/tests -v
-cd frontend && npm run build
+
+cd frontend
+npm run lint -- --deny-warnings
+npm test
+npm run build
 ```
 
 ---
 
 ## CI/CD (GitHub Actions)
 
-El repositorio incluye flujos automatizados en `.github/workflows/`:
-
-* **Integración Continua (`ci.yml`):** Se ejecuta en cada `push` a `main` / `develop` y en cada `pull_request` hacia `main`. Valida el backend con `pytest` en matriz de **Python 3.10, 3.11 y 3.12** y ejecuta `npm run lint` + `npm run build` del frontend en **Node 22**, guardando el artefacto `frontend-dist`.
-* **Entrega Continua (`cd.yml`):** Se activa al publicar tags semánticos (`v*.*.*`, por ejemplo `git tag v2.0.0 && git push origin v2.0.0`) o de forma manual con `workflow_dispatch`. Ejecuta toda la suite de pruebas, empaqueta `artify-frontend-dist.tar.gz`, crea automáticamente una **GitHub Release** con notas de versión y, si configuras el secreto opcional `DEPLOY_HOOK_URL` en tu repositorio, dispara tu webhook de despliegue.
+- **`ci.yml`:** Ejecuta `ruff`, compilación y `pytest` (Python 3.10, 3.11 y 3.12), y en frontend ejecuta `oxlint --deny-warnings`, `vitest` y `npm run build` (Node 22).
+- **`cd.yml`:** Al publicar tags `v*.*.*` o ejecutar `workflow_dispatch`, valida ambas suites, empaqueta `artify-frontend-dist.tar.gz`, crea una **GitHub Release** y opcionalmente dispara `DEPLOY_HOOK_URL`.
 
 ## Licencia
 
