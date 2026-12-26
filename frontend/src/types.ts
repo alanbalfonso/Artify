@@ -63,24 +63,29 @@ export interface AlbumsResponse {
   items: AlbumItem[]
 }
 
-export interface SyncResult {
-  downloaded: number
-  updated: number
-  skipped: number
-  removed: number
-  total_spotify_albums: number
-}
-
-export type ActiveTab = 'gallery' | 'collage' | 'poster'
+export type ActiveTab = 'gallery' | 'track-card' | 'poster'
 export type LibrarySource = 'auto' | 'local' | 'spotify'
 export type SortMode = 'default' | 'title' | 'artist' | 'color' | 'brightness'
 
-export type CollagePreset =
-  | 'grid_3x3'
-  | 'grid_4x4'
-  | 'grid_5x5'
-  | 'wallpaper_16_9'
-  | 'wallpaper_9_16'
-
-export type CollageOrder = 'default' | 'color' | 'brightness' | 'random'
 export type PosterTheme = 'paper' | 'dark' | 'tinted'
+export type TrackCardFormat = 'square' | 'story'
+export type TrackCardTheme = 'glass' | 'gradient' | 'minimal'
+
+export interface LyricLine {
+  index: number
+  text: string
+  timestamp_ms?: number | null
+  timestamp_label?: string | null
+}
+
+export interface LyricsLookupResponse {
+  found: boolean
+  instrumental: boolean
+  synced: boolean
+  track_name: string
+  artist_name: string
+  album_name?: string | null
+  duration_seconds?: number | null
+  source: string
+  lines: LyricLine[]
+}
