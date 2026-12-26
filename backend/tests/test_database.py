@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+
 from app.config import Settings
 from app.core.crypto import decrypt_secret, encrypt_secret
 from app.core.database import Database

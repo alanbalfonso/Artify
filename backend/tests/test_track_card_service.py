@@ -5,9 +5,10 @@ from __future__ import annotations
 import io
 
 import pytest
+from PIL import Image
+
 from app.models import AlbumItem, ColorInfo, TrackItem
 from app.services.track_card_service import FORMAT_DIMENSIONS, generate_track_card_png
-from PIL import Image
 
 
 def _cover_bytes(rgb: tuple[int, int, int] = (52, 96, 175)) -> bytes:

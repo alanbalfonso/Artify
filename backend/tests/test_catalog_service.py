@@ -6,13 +6,14 @@ import io
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
 from app.config import Settings
 from app.core.exceptions import InvalidRequestError
 from app.core.http_client import validate_cover_url
 from app.main import create_app
 from app.services import color_service
-from fastapi.testclient import TestClient
-from PIL import Image
 
 
 def _img_bytes() -> bytes:

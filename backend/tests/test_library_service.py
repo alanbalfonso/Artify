@@ -6,6 +6,8 @@ import io
 import zipfile
 from pathlib import Path
 
+from PIL import Image
+
 from app.config import Settings
 from app.models import AlbumItem
 from app.services.library_service import (
@@ -16,7 +18,6 @@ from app.services.library_service import (
     save_metadata,
     scan_local_albums,
 )
-from PIL import Image
 
 
 def _make_settings(tmp_path: Path) -> Settings:

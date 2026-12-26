@@ -7,13 +7,14 @@ import zipfile
 from pathlib import Path
 from unittest.mock import MagicMock
 
+from fastapi.testclient import TestClient
+from PIL import Image
+
 from app.config import Settings
 from app.context import SESSION_COOKIE_NAME
 from app.main import create_app
 from app.schemas import UserProfile
 from app.services.spotify_service import SessionData
-from fastapi.testclient import TestClient
-from PIL import Image
 
 
 def _jpg_bytes(rgb: tuple[int, int, int] = (80, 140, 210)) -> bytes:
