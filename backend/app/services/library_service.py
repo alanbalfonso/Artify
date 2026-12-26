@@ -1,20 +1,21 @@
-"""Local library scanning, metadata persistence, and safe file downloads."""
+"""Local library scanning, metadata reading, filename sanitization, and ZIP packaging."""
 
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
+import zipfile
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Iterable, Optional
-
-import requests
 
 from app.config import Settings
-from app.models import AlbumItem, SyncResult
-from app.services.color_service import ColorCache
+from app.schemas import AlbumItem, ColorInfo
+from app.services.color_service import ColorCache, extract_colors_from_bytes
 
-INVALID_FILENAME_CHARS = ['/', '\\', ':', '*', '?', '"', '<', '>', '|']
+INVALID_FILENAME_CHARS = ["/", "\\", ":", "*", "?", '"', "<", ">", "|"]
 WINDOWS_RESERVED_NAMES = {
     "CON",
     "PRN",
@@ -64,7 +65,7 @@ def load_metadata(metadata_file: Path) -> dict[str, dict]:
     if not metadata_file.exists():
         return {}
     try:
-        with open(metadata_file, "r", encoding="utf-8") as fh:
+        with open(metadata_file, encoding="utf-8") as fh:
             data = json.load(fh)
             return data if isinstance(data, dict) else {}
     except (OSError, json.JSONDecodeError):
@@ -80,7 +81,18 @@ def save_metadata(metadata_file: Path, metadata: dict[str, dict]) -> None:
     os.replace(tmp_path, metadata_file)
 
 
-def find_local_file_by_id(settings: Settings, album_id: str) -> Optional[Path]:
+def count_local_albums(settings: Settings) -> int:
+    """Count supported cover files in downloads/ without reading metadata or colors."""
+    if not settings.downloads_dir.exists():
+        return 0
+    return sum(
+        1
+        for entry in settings.downloads_dir.iterdir()
+        if entry.is_file() and entry.suffix.lower() in SUPPORTED_IMAGE_EXTS
+    )
+
+
+def find_local_file_by_id(settings: Settings, album_id: str) -> Path | None:
     """Resolve a local_<hash> ID back to its file path in downloads/."""
     if not settings.downloads_dir.exists():
         return None
@@ -91,192 +103,121 @@ def find_local_file_by_id(settings: Settings, album_id: str) -> Optional[Path]:
     return None
 
 
-def scan_local_albums(settings: Settings, color_cache: Optional[ColorCache] = None) -> list[AlbumItem]:
+def scan_local_albums(settings: Settings, color_cache: ColorCache | None = None) -> list[AlbumItem]:
     """Scan downloads/ and combine with image_metadata.json to produce AlbumItems."""
     if not settings.downloads_dir.exists():
         return []
 
     metadata = load_metadata(settings.metadata_file)
-    cache = color_cache or ColorCache(settings.data_dir / "color_cache.json")
+    owns_cache = color_cache is None
+    cache = color_cache if color_cache is not None else ColorCache(settings.effective_db_path)
 
     entries = [
         entry
         for entry in settings.downloads_dir.iterdir()
         if entry.is_file() and entry.suffix.lower() in SUPPORTED_IMAGE_EXTS
     ]
-    # Sort newest modified first to feel like recently added albums
     entries.sort(key=lambda p: p.stat().st_mtime, reverse=True)
 
+    pending_colors: dict[str, ColorInfo] = {}
     albums: list[AlbumItem] = []
-    for entry in entries:
-        meta = metadata.get(entry.name, {})
-        original_name = meta.get("original_name", entry.name)
-        parsed_album, parsed_artist = parse_album_and_artist(original_name)
 
-        album_name = meta.get("album_name") or parsed_album
-        artist_name = meta.get("artist_name") or parsed_artist
-        album_id = make_local_album_id(entry.name)
+    try:
+        for entry in entries:
+            meta = metadata.get(entry.name, {})
+            original_name = meta.get("original_name", entry.name)
+            parsed_album, parsed_artist = parse_album_and_artist(original_name)
 
-        colors = None
-        try:
-            cache_key = f"local:{entry.name}:{entry.stat().st_size}"
-            colors = cache.get_or_compute(cache_key, entry.read_bytes)
-        except Exception:
-            colors = None
+            album_name = meta.get("album_name") or parsed_album
+            artist_name = meta.get("artist_name") or parsed_artist
+            album_id = make_local_album_id(entry.name)
 
-        albums.append(
-            AlbumItem(
-                id=album_id,
-                name=album_name,
-                artist=artist_name,
-                artists=[artist_name],
-                release_date=meta.get("release_date"),
-                total_tracks=meta.get("total_tracks"),
-                cover_url=f"/api/albums/{album_id}/cover",
-                remote_cover_url=meta.get("cover_url"),
-                local_filename=entry.name,
-                source="local",
-                spotify_url=meta.get("spotify_url"),
-                colors=colors,
+            colors: ColorInfo | None = None
+            try:
+                cache_key = f"local:{entry.name}:{entry.stat().st_size}"
+                colors = cache.get(cache_key)
+                if colors is None:
+                    colors = extract_colors_from_bytes(entry.read_bytes())
+                    pending_colors[cache_key] = colors
+            except Exception:
+                colors = None
+
+            albums.append(
+                AlbumItem(
+                    id=album_id,
+                    name=album_name,
+                    artist=artist_name,
+                    artists=[artist_name],
+                    release_date=meta.get("release_date"),
+                    total_tracks=meta.get("total_tracks"),
+                    cover_url=f"/api/albums/{album_id}/cover",
+                    remote_cover_url=meta.get("cover_url"),
+                    local_filename=entry.name,
+                    source="local",
+                    spotify_url=meta.get("spotify_url"),
+                    colors=colors,
+                )
             )
-        )
+
+        if pending_colors:
+            cache.set_many(pending_colors)
+    finally:
+        if owns_cache:
+            cache.close()
 
     return albums
 
 
-def download_cover(
-    settings: Settings,
-    album_id: str,
-    cover_url: str,
-    album_name: str,
-    artist_name: str,
-    release_date: Optional[str] = None,
-    total_tracks: Optional[int] = None,
-    spotify_url: Optional[str] = None,
-    timeout: int = 15,
-) -> str:
-    """
-    Download or update an album cover in downloads/ and record metadata.
+def _unique_zip_filename(base_filename: str, used_names: set[str]) -> str:
+    """Return a unique filename within the ZIP archive."""
+    if base_filename not in used_names:
+        used_names.add(base_filename)
+        return base_filename
 
-    Returns one of: 'downloaded', 'updated', 'skipped'.
-    """
-    if not cover_url:
-        return "skipped"
-
-    settings.downloads_dir.mkdir(parents=True, exist_ok=True)
-    original_name = f"{album_name} - {artist_name}.jpg"
-    clean_name = sanitize_filename(original_name)
-    target_path = settings.downloads_dir / clean_name
-
-    metadata = load_metadata(settings.metadata_file)
-    existing_meta = metadata.get(clean_name, {})
-
-    if target_path.exists():
-        recorded_url = existing_meta.get("cover_url")
-        # If no cover URL was stored yet (legacy metadata) or URL matches, avoid redundant re-download
-        if recorded_url is None or recorded_url == cover_url:
-            if not recorded_url:
-                metadata[clean_name] = {
-                    **existing_meta,
-                    "original_name": original_name,
-                    "album_id": album_id,
-                    "album_name": album_name,
-                    "artist_name": artist_name,
-                    "cover_url": cover_url,
-                    "release_date": release_date,
-                    "total_tracks": total_tracks,
-                    "spotify_url": spotify_url,
-                }
-                save_metadata(settings.metadata_file, metadata)
-            return "skipped"
-        action = "updated"
-    else:
-        action = "downloaded"
-
-    response = requests.get(cover_url, timeout=timeout)
-    response.raise_for_status()
-
-    tmp_img = target_path.with_suffix(".jpg.tmp")
-    with open(tmp_img, "wb") as fh:
-        fh.write(response.content)
-    os.replace(tmp_img, target_path)
-
-    metadata[clean_name] = {
-        "original_name": original_name,
-        "album_id": album_id,
-        "album_name": album_name,
-        "artist_name": artist_name,
-        "cover_url": cover_url,
-        "release_date": release_date,
-        "total_tracks": total_tracks,
-        "spotify_url": spotify_url,
-    }
-    save_metadata(settings.metadata_file, metadata)
-    return action
+    stem, ext = os.path.splitext(base_filename)
+    counter = 2
+    while True:
+        candidate = f"{stem} ({counter}){ext}"
+        if candidate not in used_names:
+            used_names.add(candidate)
+            return candidate
+        counter += 1
 
 
-def sync_albums_to_disk(
-    settings: Settings,
-    spotify_albums: Iterable[AlbumItem],
-    prune_removed: bool = False,
-) -> SyncResult:
-    """
-    Sync a full paginated list of Spotify albums to downloads/.
+def build_covers_zip(
+    albums: list[AlbumItem],
+    image_loader: Callable[[AlbumItem], bytes],
+) -> bytes:
+    """Fetch selected album covers and package them into an in-memory ZIP archive."""
+    if not albums:
+        raise ValueError("No se seleccionaron álbumes para descargar.")
 
-    Only deletes local files when prune_removed=True AND the caller passes the
-    complete Spotify library, avoiding accidental deletion bugs.
-    """
-    albums_list = list(spotify_albums)
-    downloaded = 0
-    updated = 0
-    skipped = 0
-    removed = 0
-
-    expected_filenames: set[str] = set()
-    for album in albums_list:
-        original_name = f"{album.name} - {album.artist}.jpg"
-        clean_name = sanitize_filename(original_name)
-        expected_filenames.add(clean_name)
-
-        url = album.remote_cover_url or album.cover_url
+    def _fetch(alb: AlbumItem) -> tuple[AlbumItem, bytes | None]:
         try:
-            outcome = download_cover(
-                settings=settings,
-                album_id=album.id,
-                cover_url=url,
-                album_name=album.name,
-                artist_name=album.artist,
-                release_date=album.release_date,
-                total_tracks=album.total_tracks,
-                spotify_url=album.spotify_url,
-            )
-            if outcome == "downloaded":
-                downloaded += 1
-            elif outcome == "updated":
-                updated += 1
-            else:
-                skipped += 1
+            return alb, image_loader(alb)
         except Exception:
-            skipped += 1
+            return alb, None
 
-    if prune_removed and settings.downloads_dir.exists():
-        metadata = load_metadata(settings.metadata_file)
-        changed = False
-        for entry in list(settings.downloads_dir.iterdir()):
-            if entry.is_file() and entry.suffix.lower() in SUPPORTED_IMAGE_EXTS:
-                if entry.name not in expected_filenames:
-                    entry.unlink(missing_ok=True)
-                    if entry.name in metadata:
-                        del metadata[entry.name]
-                        changed = True
-                    removed += 1
-        if changed:
-            save_metadata(settings.metadata_file, metadata)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(_fetch, albums))
 
-    return SyncResult(
-        downloaded=downloaded,
-        updated=updated,
-        skipped=skipped,
-        removed=removed,
-        total_spotify_albums=len(albums_list),
-    )
+    buf = io.BytesIO()
+    used_names: set[str] = set()
+    added_count = 0
+
+    with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_STORED) as zf:
+        for alb, cover_bytes in results:
+            if not cover_bytes:
+                continue
+            ext = Path(alb.local_filename).suffix.lower() if alb.local_filename else ".jpg"
+            if ext not in SUPPORTED_IMAGE_EXTS:
+                ext = ".jpg"
+            raw_name = sanitize_filename(f"{alb.name} - {alb.artist}{ext}")
+            entry_name = _unique_zip_filename(raw_name, used_names)
+            zf.writestr(entry_name, cover_bytes)
+            added_count += 1
+
+    if added_count == 0:
+        raise ValueError("No se pudo obtener ninguna de las portadas seleccionadas.")
+
+    return buf.getvalue()

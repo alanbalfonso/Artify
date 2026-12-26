@@ -3,20 +3,15 @@
 from __future__ import annotations
 
 import io
-from typing import Optional
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageOps
 
-from app.models import AlbumItem, PosterTheme
-from app.services.collage_service import load_font
+from app.schemas import AlbumItem, PosterTheme
 from app.services.color_service import extract_colors_from_bytes, hex_to_rgb, relative_luminance
+from app.services.rendering.common import FontType, blend_rgb, load_font, truncate_text, wrap_title
 
 POSTER_WIDTH = 1200
 POSTER_HEIGHT = 1800
-
-
-def _blend_rgb(base: tuple[int, int, int], target: tuple[int, int, int], ratio: float) -> tuple[int, int, int]:
-    return tuple(int(base[i] * (1.0 - ratio) + target[i] * ratio) for i in range(3))
 
 
 def _resolve_theme_colors(theme: PosterTheme, dominant_hex: str) -> dict[str, tuple[int, int, int]]:
@@ -32,9 +27,9 @@ def _resolve_theme_colors(theme: PosterTheme, dominant_hex: str) -> dict[str, tu
         dom = hex_to_rgb(dominant_hex)
         lum = relative_luminance(dom)
         if lum > 0.55:
-            bg = _blend_rgb(dom, (245, 242, 236), 0.58)
+            bg = blend_rgb(dom, (245, 242, 236), 0.58)
         else:
-            bg = _blend_rgb(dom, (14, 14, 18), 0.62)
+            bg = blend_rgb(dom, (14, 14, 18), 0.62)
         bg_lum = relative_luminance(bg)
         is_light = bg_lum > 0.48
         return {
@@ -54,65 +49,28 @@ def _resolve_theme_colors(theme: PosterTheme, dominant_hex: str) -> dict[str, tu
     }
 
 
-def _wrap_text(
-    draw: ImageDraw.ImageDraw,
-    text: str,
-    font: ImageFont.ImageFont | ImageFont.FreeTypeFont,
-    max_width: int,
-    max_lines: int = 2,
-) -> list[str]:
-    words = text.split()
-    if not words:
-        return [""]
-
-    lines: list[str] = []
-    current = words[0]
-    for word in words[1:]:
-        candidate = f"{current} {word}"
-        if draw.textlength(candidate, font=font) <= max_width:
-            current = candidate
-        else:
-            lines.append(current)
-            current = word
-            if len(lines) == max_lines:
-                break
-    else:
-        lines.append(current)
-
-    if len(lines) > max_lines:
-        lines = lines[:max_lines]
-
-    # Truncate last line with ellipsis if still overflowing
-    last = lines[-1]
-    if draw.textlength(last, font=font) > max_width:
-        while last and draw.textlength(last + "…", font=font) > max_width:
-            last = last[:-1]
-        lines[-1] = (last + "…") if last else "…"
-    return lines
-
-
 def _fit_title_font(
     draw: ImageDraw.ImageDraw,
     title: str,
     max_width: int,
-) -> tuple[ImageFont.ImageFont | ImageFont.FreeTypeFont, list[str]]:
+) -> tuple[FontType, list[str]]:
     for size in (64, 54, 46, 38):
         font = load_font(size, bold=True)
-        lines = _wrap_text(draw, title, font, max_width, max_lines=2)
+        lines = wrap_title(draw, title, font, max_width, max_lines=2)
         if len(lines) == 1 or size <= 46:
             return font, lines
     font = load_font(36, bold=True)
-    return font, _wrap_text(draw, title, font, max_width, max_lines=2)
+    return font, wrap_title(draw, title, font, max_width, max_lines=2)
 
 
 def generate_poster_png(
     album: AlbumItem,
     cover_bytes: bytes,
     theme: PosterTheme = "paper",
-    custom_title: Optional[str] = None,
-    custom_artist: Optional[str] = None,
-    custom_year: Optional[str] = None,
-    custom_tracks: Optional[list[str]] = None,
+    custom_title: str | None = None,
+    custom_artist: str | None = None,
+    custom_year: str | None = None,
+    custom_tracks: list[str] | None = None,
     show_palette_hex: bool = True,
 ) -> bytes:
     """Render a 1200x1800 minimalist vinyl-style poster PNG."""
@@ -219,11 +177,7 @@ def generate_poster_png(
 
             name_x = tx + 38
             avail_tw = col_w - 42
-            trimmed = track_name
-            if draw.textlength(trimmed, font=track_font) > avail_tw:
-                while trimmed and draw.textlength(trimmed + "…", font=track_font) > avail_tw:
-                    trimmed = trimmed[:-1]
-                trimmed = (trimmed + "…") if trimmed else "…"
+            trimmed = truncate_text(draw, track_name, track_font, avail_tw)
             draw.text((name_x, ty), trimmed, font=track_font, fill=tokens["ink"])
     else:
         empty_note = "EDICIÓN DE COLECCIÓN  ·  ARTE MUSICAL PRESERVADO"

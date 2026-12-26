@@ -1,84 +1,68 @@
-"""Spotify OAuth session management and paginated library retrieval."""
+"""Spotify OAuth session management (SQLite-backed) and paginated library retrieval."""
 
 from __future__ import annotations
 
 import json
-import os
+import logging
 import secrets
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
-import requests
 import spotipy
 from spotipy.cache_handler import MemoryCacheHandler
 from spotipy.exceptions import SpotifyException
 from spotipy.oauth2 import SpotifyOAuth
 
 from app.config import Settings
-from app.models import AlbumItem, TrackItem, UserProfile
+from app.core.crypto import decrypt_secret, encrypt_secret
+from app.core.database import Database
+from app.core.http_client import HttpClient, validate_cover_url
+from app.schemas import AlbumItem, ColorInfo, TrackItem, UserProfile
 from app.services.color_service import ColorCache, extract_colors_from_bytes
 
+logger = logging.getLogger(__name__)
+
 CACHE_TTL_SECONDS = 300
+OAUTH_STATE_TTL_SECONDS = 900
 
 
 @dataclass
 class SessionData:
-    """In-memory and persisted session record."""
+    """In-memory and SQLite-persisted session record."""
 
     session_id: str
     token_info: dict[str, Any]
-    user: Optional[UserProfile] = None
+    user: UserProfile | None = None
     cached_albums: list[AlbumItem] = field(default_factory=list)
     cached_at: float = 0.0
+    last_accessed_at: float = field(default_factory=time.time)
 
 
 class SpotifySessionStore:
-    """Manage OAuth states, user sessions, and paginated Spotify API calls."""
+    """Manage OAuth states, SQLite-backed user sessions, and paginated Spotify API calls."""
 
-    def __init__(self, settings: Settings, color_cache: Optional[ColorCache] = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        database: Database | None = None,
+        color_cache: ColorCache | None = None,
+        http_client: HttpClient | None = None,
+    ) -> None:
         self.settings = settings
-        self.color_cache = color_cache or ColorCache(settings.data_dir / "color_cache.json")
-        self._pending_states: dict[str, float] = {}
+        self._owns_db = database is None
+        self._db = database if database is not None else Database(settings.effective_db_path)
+        self._owns_cache = color_cache is None
+        self.color_cache = color_cache if color_cache is not None else ColorCache(self._db)
+        self._owns_http = http_client is None
+        self.http_client = http_client if http_client is not None else HttpClient()
+        self._lock = threading.RLock()
         self._sessions: dict[str, SessionData] = {}
-        self._sessions_file = settings.data_dir / "sessions.json"
-        self._load_sessions()
+        self._db.purge_expired_sessions()
 
-    def _load_sessions(self) -> None:
-        if not self._sessions_file.exists():
-            return
-        try:
-            with open(self._sessions_file, "r", encoding="utf-8") as fh:
-                raw = json.load(fh)
-            if not isinstance(raw, dict):
-                return
-            for sid, item in raw.items():
-                user_raw = item.get("user")
-                user = UserProfile(**user_raw) if user_raw else None
-                self._sessions[sid] = SessionData(
-                    session_id=sid,
-                    token_info=item.get("token_info", {}),
-                    user=user,
-                )
-        except Exception:
-            self._sessions = {}
-
-    def _save_sessions(self) -> None:
-        self._sessions_file.parent.mkdir(parents=True, exist_ok=True)
-        payload = {}
-        for sid, session in self._sessions.items():
-            payload[sid] = {
-                "token_info": session.token_info,
-                "user": session.user.model_dump() if session.user else None,
-            }
-        tmp_path = self._sessions_file.with_suffix(".tmp")
-        with open(tmp_path, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, indent=2, ensure_ascii=False)
-        os.replace(tmp_path, self._sessions_file)
-
-    def _build_oauth(self, token_info: Optional[dict[str, Any]] = None) -> SpotifyOAuth:
+    def _build_oauth(self, token_info: dict[str, Any] | None = None) -> SpotifyOAuth:
         cache_handler = MemoryCacheHandler(token_info=token_info)
         return SpotifyOAuth(
             client_id=self.settings.client_id,
@@ -90,25 +74,40 @@ class SpotifySessionStore:
             cache_handler=cache_handler,
         )
 
+    def _persist_session(self, session: SessionData) -> None:
+        now = time.time()
+        session.last_accessed_at = now
+        token_json = json.dumps(session.token_info, ensure_ascii=False)
+        token_blob = encrypt_secret(token_json, self.settings.session_secret)
+        user_json = json.dumps(session.user.model_dump(), ensure_ascii=False) if session.user else None
+        expires_at = now + self.settings.session_ttl_seconds
+        self._db.upsert_session_row(
+            session_id=session.session_id,
+            token_info_blob=token_blob,
+            user_json=user_json,
+            expires_at=expires_at,
+            last_accessed_at=now,
+        )
+        with self._lock:
+            self._sessions[session.session_id] = session
+
+    def save_session(self, session: SessionData) -> None:
+        """Persist a session record and update the in-memory cache."""
+        self._persist_session(session)
+
     def create_login_url(self) -> str:
-        """Generate a Spotify OAuth authorization URL with CSRF state."""
+        """Generate a Spotify OAuth authorization URL with SQLite-persisted CSRF state."""
         if not self.settings.spotify_configured:
             raise ValueError("Spotify CLIENT_ID y CLIENT_SECRET no están configurados en .env")
         state = secrets.token_urlsafe(24)
-        now = time.time()
-        # Clean stale states older than 15 minutes
-        self._pending_states = {
-            k: v for k, v in self._pending_states.items() if now - v < 900
-        }
-        self._pending_states[state] = now
+        self._db.put_oauth_state(state, max_age_seconds=OAUTH_STATE_TTL_SECONDS)
         oauth = self._build_oauth()
         return oauth.get_authorize_url(state=state)
 
     def complete_login(self, code: str, state: str) -> SessionData:
-        """Validate CSRF state, exchange code for token, and create session."""
-        if not state or state not in self._pending_states:
+        """Validate CSRF state, exchange code for token, and persist session in SQLite."""
+        if not self._db.pop_oauth_state(state, max_age_seconds=OAUTH_STATE_TTL_SECONDS):
             raise ValueError("Estado OAuth inválido o expirado. Intenta iniciar sesión de nuevo.")
-        self._pending_states.pop(state, None)
 
         oauth = self._build_oauth()
         token_info = oauth.get_access_token(code, as_dict=True, check_cache=False)
@@ -122,23 +121,64 @@ class SpotifySessionStore:
             avatar_url=avatar_url,
         )
 
+        self._db.purge_expired_sessions()
         session_id = secrets.token_urlsafe(32)
         session = SessionData(session_id=session_id, token_info=token_info, user=user)
-        self._sessions[session_id] = session
-        self._save_sessions()
+        self._persist_session(session)
         return session
 
-    def get_session(self, session_id: Optional[str]) -> Optional[SessionData]:
-        """Return active session if valid, otherwise None."""
+    def get_session(self, session_id: str | None) -> SessionData | None:
+        """Return active session from memory or SQLite if valid and unexpired."""
         if not session_id:
             return None
-        return self._sessions.get(session_id)
 
-    def logout(self, session_id: Optional[str]) -> None:
-        """Remove a session from store."""
-        if session_id and session_id in self._sessions:
+        now = time.time()
+        with self._lock:
+            cached = self._sessions.get(session_id)
+            if cached is not None:
+                if (now - cached.last_accessed_at) <= self.settings.session_ttl_seconds:
+                    cached.last_accessed_at = now
+                    return cached
+                self._sessions.pop(session_id, None)
+
+        row = self._db.get_session_row(session_id)
+        if not row:
+            return None
+
+        if float(row["expires_at"]) < now:
+            self._db.delete_session_row(session_id)
+            return None
+
+        try:
+            token_json = decrypt_secret(str(row["token_info_blob"]), self.settings.session_secret)
+            token_info = json.loads(token_json)
+            if not isinstance(token_info, dict):
+                raise ValueError("token_info inválido")
+            user_raw = json.loads(str(row["user_json"])) if row.get("user_json") else None
+            user = UserProfile(**user_raw) if isinstance(user_raw, dict) else None
+        except Exception as exc:
+            logger.warning("Sesión corrupta o clave incompatible (%s); eliminando.", exc)
+            self._db.delete_session_row(session_id)
+            return None
+
+        session = SessionData(
+            session_id=session_id,
+            token_info=token_info,
+            user=user,
+            last_accessed_at=now,
+        )
+        self._db.touch_session(session_id, now + self.settings.session_ttl_seconds)
+        with self._lock:
+            self._sessions[session_id] = session
+        return session
+
+    def logout(self, session_id: str | None) -> None:
+        """Remove a session from both memory and SQLite."""
+        if not session_id:
+            return
+        with self._lock:
             self._sessions.pop(session_id, None)
-            self._save_sessions()
+        self._db.delete_session_row(session_id)
 
     def get_spotify_client(self, session_id: str) -> spotipy.Spotify:
         """Return an authenticated Spotipy client, refreshing expired tokens."""
@@ -153,7 +193,7 @@ class SpotifySessionStore:
                 raise PermissionError("El token expiró y no hay refresh_token disponible.")
             new_token = oauth.refresh_access_token(refresh_token)
             session.token_info = new_token
-            self._save_sessions()
+            self._persist_session(session)
 
         return spotipy.Spotify(auth=session.token_info["access_token"])
 
@@ -176,7 +216,7 @@ class SpotifySessionStore:
                 raise
 
     @staticmethod
-    def _normalize_spotify_album(raw_album: dict[str, Any], include_tracks: bool = False) -> Optional[AlbumItem]:
+    def _normalize_spotify_album(raw_album: dict[str, Any], include_tracks: bool = False) -> AlbumItem | None:
         images = raw_album.get("images") or []
         if not images:
             return None
@@ -217,36 +257,32 @@ class SpotifySessionStore:
         )
 
     def _enrich_album_colors(self, albums: list[AlbumItem]) -> None:
-        """Populate ColorInfo for Spotify albums using ColorCache + bounded thread pool."""
+        """Populate ColorInfo for Spotify albums using ColorCache + pooled HTTP requests."""
         to_fetch: list[AlbumItem] = []
         for album in albums:
             if not album.remote_cover_url:
                 continue
             cache_key = f"spotify:{album.id}:{album.remote_cover_url}"
-            cached = self.color_cache._load().get(cache_key)
-            if cached:
-                try:
-                    from app.models import ColorInfo
-
-                    album.colors = ColorInfo(**cached)
-                    continue
-                except Exception:
-                    pass
+            cached = self.color_cache.get(cache_key)
+            if cached is not None:
+                album.colors = cached
+                continue
             to_fetch.append(album)
 
         if not to_fetch:
             return
 
-        def _fetch_one(alb: AlbumItem) -> tuple[AlbumItem, Optional[bytes]]:
+        def _fetch_one(alb: AlbumItem) -> tuple[AlbumItem, bytes | None]:
             try:
-                resp = requests.get(alb.remote_cover_url, timeout=10)
+                safe_url = validate_cover_url(alb.remote_cover_url or "")
+                resp = self.http_client.get(safe_url, timeout=10)
                 if resp.status_code == 200:
                     return alb, resp.content
             except Exception:
                 pass
             return alb, None
 
-        # Enrich up to 60 uncached covers per pass concurrently so first load stays snappy
+        new_colors: dict[str, ColorInfo] = {}
         with ThreadPoolExecutor(max_workers=8) as pool:
             futures = [pool.submit(_fetch_one, alb) for alb in to_fetch[:60]]
             for fut in as_completed(futures):
@@ -256,10 +292,12 @@ class SpotifySessionStore:
                         info = extract_colors_from_bytes(img_bytes)
                         alb.colors = info
                         cache_key = f"spotify:{alb.id}:{alb.remote_cover_url}"
-                        self.color_cache._load()[cache_key] = info.model_dump()
+                        new_colors[cache_key] = info
                     except Exception:
                         pass
-        self.color_cache.save()
+
+        if new_colors:
+            self.color_cache.set_many(new_colors)
 
     def fetch_all_saved_albums(
         self,
@@ -314,3 +352,11 @@ class SpotifySessionStore:
             raise ValueError("No se encontró el álbum en Spotify.")
         self._enrich_album_colors([album])
         return album
+
+    def close(self) -> None:
+        if self._owns_http:
+            self.http_client.close()
+        if self._owns_cache:
+            self.color_cache.close()
+        if self._owns_db:
+            self._db.close()

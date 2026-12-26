@@ -1,4 +1,4 @@
-"""Color extraction, palette generation, and rainbow sorting using Pillow."""
+"""Color extraction, palette generation, rainbow sorting, and SQLite caching."""
 
 from __future__ import annotations
 
@@ -6,21 +6,17 @@ import colorsys
 import io
 import json
 import math
-import os
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 from PIL import Image
 
-from app.models import ColorFamily, ColorInfo
+from app.core.database import Database
+from app.schemas import ColorFamily, ColorInfo
 
 
 def _rgb_to_hex(rgb: tuple[int, int, int]) -> str:
-    return "#{:02X}{:02X}{:02X}".format(
-        max(0, min(255, int(rgb[0]))),
-        max(0, min(255, int(rgb[1]))),
-        max(0, min(255, int(rgb[2]))),
-    )
+    return f"#{max(0, min(255, int(rgb[0]))):02X}{max(0, min(255, int(rgb[1]))):02X}{max(0, min(255, int(rgb[2]))):02X}"
 
 
 def hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
@@ -130,47 +126,50 @@ def rainbow_sort_key(color: ColorInfo | None) -> tuple[int, float, float]:
 
 
 class ColorCache:
-    """Persistent UTF-8 JSON cache for extracted cover color profiles."""
+    """Thread-safe SQLite-backed cache for extracted cover color profiles."""
 
-    def __init__(self, cache_file: Path) -> None:
-        self.cache_file = cache_file
-        self._data: dict[str, dict] | None = None
+    def __init__(self, store: Database | Path) -> None:
+        if isinstance(store, Database):
+            self._db = store
+            self._owns_db = False
+        else:
+            self._db = Database(store)
+            self._owns_db = True
 
-    def _load(self) -> dict[str, dict]:
-        if self._data is not None:
-            return self._data
-        if self.cache_file.exists():
-            try:
-                with open(self.cache_file, "r", encoding="utf-8") as fh:
-                    loaded = json.load(fh)
-                    if isinstance(loaded, dict):
-                        self._data = loaded
-                        return self._data
-            except (OSError, json.JSONDecodeError):
-                pass
-        self._data = {}
-        return self._data
+    def get(self, key: str) -> ColorInfo | None:
+        raw = self._db.get_kv("color_cache", key)
+        if not raw:
+            return None
+        try:
+            return ColorInfo(**json.loads(raw))
+        except Exception:
+            return None
 
-    def save(self) -> None:
-        if self._data is None:
+    def set(self, key: str, info: ColorInfo) -> None:
+        self._db.set_kv("color_cache", key, json.dumps(info.model_dump(), ensure_ascii=False))
+
+    def set_many(self, entries: dict[str, ColorInfo]) -> None:
+        if not entries:
             return
-        self.cache_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = self.cache_file.with_suffix(".tmp")
-        with open(tmp_path, "w", encoding="utf-8") as fh:
-            json.dump(self._data, fh, indent=2, ensure_ascii=False)
-        os.replace(tmp_path, self.cache_file)
+        payloads = {key: json.dumps(info.model_dump(), ensure_ascii=False) for key, info in entries.items()}
+        self._db.set_many_kv("color_cache", payloads)
 
-    def get_or_compute(self, key: str, loader: Callable[[], bytes]) -> ColorInfo:
-        data = self._load()
-        cached = data.get(key)
-        if cached:
-            try:
-                return ColorInfo(**cached)
-            except Exception:
-                pass
+    def get_or_compute(
+        self,
+        key: str,
+        loader: Callable[[], bytes],
+        *,
+        persist: bool = True,
+    ) -> ColorInfo:
+        cached = self.get(key)
+        if cached is not None:
+            return cached
 
-        image_bytes = loader()
-        info = extract_colors_from_bytes(image_bytes)
-        data[key] = info.model_dump()
-        self.save()
+        info = extract_colors_from_bytes(loader())
+        if persist:
+            self.set(key, info)
         return info
+
+    def close(self) -> None:
+        if self._owns_db:
+            self._db.close()
